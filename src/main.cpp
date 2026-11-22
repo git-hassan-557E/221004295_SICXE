@@ -7,7 +7,7 @@
 #include "tables.h"
 using namespace std;
 
-// Trim leading/trailing whitespace and surrounding quotes from a file path
+
 string cleanPath(string path) {
     while (!path.empty() && (path.front() == ' ' || path.front() == '\t')) {
         path.erase(path.begin());
@@ -30,7 +30,7 @@ string deriveDefaultObjPath(const string& inputPath) {
     return inputPath + ".obj";
 }
 
-// Convert a string to uppercase (used for mnemonics, directives, and registers)
+// conv to uppercase
 string toUpperStr(string s) {
     for (char& c : s) {
         c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
@@ -38,7 +38,7 @@ string toUpperStr(string s) {
     return s;
 }
 
-// Check if a token (with optional leading '+') is a known SIC/XE instruction or directive
+// bool known op 
 bool isKnownOperation(const string& token) {
     if (token.empty()) return false;
     string op = token;
@@ -50,8 +50,11 @@ bool isKnownOperation(const string& token) {
     return (OPTAB.find(op) != OPTAB.end()) || (DIRECTIVES.find(op) != DIRECTIVES.end());
 }
 
-// Quote-aware tokenizer: splits a line into tokens while keeping quoted constants (e.g., C'EOF ') intact
-// and merging comma-separated operands (e.g., "A, B" -> "A,B")
+bool isJoinOperator(char c) {
+    return (c == ',' || c == '+' || c == '-' || c == '*' || c == '/');
+}
+
+// tokenizer
 vector<string> tokenizeLine(const string& line, bool& unclosedQuote) {
     vector<string> tokens;
     string current;
@@ -68,28 +71,20 @@ vector<string> tokenizeLine(const string& line, bool& unclosedQuote) {
         }
 
         if (!inQuotes) {
-            // Stop at a comment '.' if it starts a new token
-            if (c == '.' && current.empty()) {
+            // Stop at comment '.' if at start of line or preceded by whitespace
+            if (c == '.' && (i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t')) {
                 break;
             }
             if (c == ' ' || c == '\t') {
                 if (!current.empty()) {
-                    // If the current token ends with ',' (like "A," in "COMPR A, B"), keep reading the next part
-                    if (current.back() == ',') {
-                        continue;
-                    }
                     tokens.push_back(current);
                     current.clear();
                 }
-            } else if (c == ',' && current.empty() && !tokens.empty()) {
-                // If user wrote "A ,B" with a space before the comma, attach ',' to the previous token
-                current = tokens.back() + ",";
-                tokens.pop_back();
             } else {
                 current += c;
             }
         } else {
-            current += c; // Inside quotes: preserve all spaces and characters literally
+            current += c; // Inside quotes
         }
     }
 
@@ -102,13 +97,12 @@ vector<string> tokenizeLine(const string& line, bool& unclosedQuote) {
     return tokens;
 }
 
-// Parse one source line into Label, '+' Extended flag, Opcode, and Operand (Approaches A + B)
 ParsedLine parseSourceLine(const string& rawLine, int lineNumber) {
     ParsedLine pl;
     pl.lineNumber = lineNumber;
     pl.rawLine = rawLine;
 
-    // Find first non-whitespace character
+    
     size_t firstNonSpace = rawLine.find_first_not_of(" \t");
     if (firstNonSpace == string::npos || rawLine[firstNonSpace] == '.') {
         pl.isCommentOrBlank = true;
@@ -130,11 +124,7 @@ ParsedLine parseSourceLine(const string& rawLine, int lineNumber) {
 
     size_t opIndex = 0;
 
-    // Combine Approach A (column 1 check) and Approach B (OPTAB/DIRECTIVES check):
-    // A first token is treated as a Label if:
-    //  1. tokens[1] is a known operation and (tokens[0] is not a known operation OR starts at column 1), OR
-    //  2. The line starts at column 1 and tokens[0] is not a known operation, OR
-    //  3. There are 3 or more tokens and tokens[0] is not a known operation (e.g. indented "  LOOP INVALIDOP 5")
+    
     if (tokens.size() >= 2 && isKnownOperation(tokens[1]) && (!isKnownOperation(tokens[0]) || startsAtCol1)) {
         pl.label = tokens[0];
         opIndex = 1;
@@ -156,19 +146,28 @@ ParsedLine parseSourceLine(const string& rawLine, int lineNumber) {
             pl.errorMsg = "Missing mnemonic after '+' prefix";
             return pl;
         }
+        // Extended '+' is only eligible for Format 3/4 instructions
+        auto it = OPTAB.find(pl.opcode);
+        if (DIRECTIVES.find(pl.opcode) != DIRECTIVES.end() || (it != OPTAB.end() && it->second.format != 3)) {
+            pl.errorMsg = "Extended format '+' is not allowed on '" + pl.opcode + "'";
+            return pl;
+        }
     } else {
         pl.isExtended = false;
         pl.opcode = toUpperStr(rawOp);
     }
 
-    // Extract operand if present
+    // merge operand tokens connected by comma or exp ops
     if (opIndex + 1 < tokens.size()) {
         pl.operand = tokens[opIndex + 1];
-    }
-
-    // Check for unexpected extra tokens after the operand (unless they were comments)
-    if (opIndex + 2 < tokens.size()) {
-        pl.errorMsg = "Unexpected extra token '" + tokens[opIndex + 2] + "' in operand field";
+        for (size_t i = opIndex + 2; i < tokens.size(); ++i) {
+            if (isJoinOperator(pl.operand.back()) || isJoinOperator(tokens[i].front())) {
+                pl.operand += tokens[i];
+            } else {
+                pl.errorMsg = "Unexpected extra token '" + tokens[i] + "' in operand field";
+                break;
+            }
+        }
     }
 
     return pl;
@@ -240,7 +239,7 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 
-    // Parse all source lines
+    
     vector<ParsedLine> parsedProgram;
     bool parseErrorFound = false;
 
@@ -252,7 +251,7 @@ int main(int argc, char* argv[]) {
         parsedProgram.push_back(pl);
     }
 
-    // Display parsed lines table
+    
     cout << "--- Parsed Source Lines (" << parsedProgram.size() << " lines) ---\n";
     cout << left << setw(5) << "Line"
          << setw(10) << "Label"

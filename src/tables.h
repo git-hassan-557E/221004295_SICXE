@@ -6,21 +6,21 @@
 #include <unordered_set>
 using namespace std;
 
-// In-scope assembler directives (Section 4.3 of Project Guide)
+
 const unordered_set<string> DIRECTIVES = {
     "START", "END", "BYTE", "WORD", "RESB", "RESW", "BASE", "NOBASE", "LTORG"
 };
 
-// Represents one parsed line of SIC/XE assembly source
+
 struct ParsedLine {
     int lineNumber = 0;
     string rawLine;
     bool isCommentOrBlank = false;
     string label;
-    bool isExtended = false; // true when prefixed with '+' (Format 4)
-    string opcode;           // Uppercase mnemonic or directive (without '+')
-    string operand;          // Operand field (preserves characters inside quotes)
-    string errorMsg;         // Non-empty if a line-parsing syntax error was detected
+    bool isExtended = false; 
+    string opcode;           
+    string operand;          
+    string errorMsg;        
 };
 
 enum class OperandForm {
