@@ -1,0 +1,17 @@
+# Intermediate compiler & build artifacts
+*.o
+*.d
+*.ilk
+*.pdb
+build/
+
+# IDE and Editor caches
+.vs/
+.vscode/
+*.user
+*.suo
+
+# OS temporary files
+Thumbs.db
+.DS_Store
+*.log
