@@ -6,6 +6,20 @@
 #include "tables.h"
 using namespace std;
 
+// trim space or quotes
+string cleanPath(string path) {
+    while (!path.empty() && (path.front() == ' ' || path.front() == '\t')) {
+        path.erase(path.begin());
+    }
+    while (!path.empty() && (path.back() == ' ' || path.back() == '\t' || path.back() == '\r')) {
+        path.pop_back();
+    }
+    if (path.size() >= 2 && path.front() == '"' && path.back() == '"') {
+        path = path.substr(1, path.size() - 2);
+    }
+    return path;
+}
+
 string deriveDefaultObjPath(const string& inputPath) {
     size_t dotPos = inputPath.find_last_of('.');
     size_t slashPos = inputPath.find_last_of("/\\");
@@ -20,31 +34,42 @@ int main(int argc, char* argv[]) {
     cout << "SIC/XE Two-Pass Assembler\n";
     string inputPath;
     string outputPath;
+    bool customOutputProvided = false;
 
-    
     if (argc >= 2) {
-        inputPath = argv[1];
+        inputPath = cleanPath(argv[1]);
         if (argc >= 3) {
-            outputPath = argv[2];
-        } else {
-            outputPath = deriveDefaultObjPath(inputPath);
+            outputPath = cleanPath(argv[2]);
+            customOutputProvided = true;
         }
     } else {
-        cout << "Usage: assembler.exe <input.asm> [output.obj]\n";
+        cout << "Usage: m.exe <input.asm> [output.obj]\n";
         cout << "Enter path to input .asm file: ";
         getline(cin, inputPath);
+        inputPath = cleanPath(inputPath);
         if (inputPath.empty()) {
             cerr << "[ERROR] No input file provided.\n";
             return 1;
         }
+    }
+
+    ifstream inFile(inputPath);
+    //check parent dir
+    if (!inFile.is_open()) {
+        string parentAttempt = "../" + inputPath;
+        inFile.open(parentAttempt);
+        if (inFile.is_open()) {
+            inputPath = parentAttempt;
+        }
+    }
+
+    if (!customOutputProvided) {
         outputPath = deriveDefaultObjPath(inputPath);
     }
 
     cout << "Input Source : " << inputPath << "\n";
     cout << "Target Object: " << outputPath << "\n\n";
 
-    
-    ifstream inFile(inputPath);
     if (!inFile.is_open()) {
         cerr << "[ERROR] Could not open input file: " << inputPath << "\n";
         return 1;
@@ -53,15 +78,25 @@ int main(int argc, char* argv[]) {
     vector<string> sourceLines;
     string line;
     while (getline(inFile, line)) {
-        
         if (!line.empty() && line.back() == '\r') {
             line.pop_back();
+        }
+        // UTF-8 check
+        if (sourceLines.empty() && line.size() >= 3 &&
+            static_cast<unsigned char>(line[0]) == 0xEF &&
+            static_cast<unsigned char>(line[1]) == 0xBB &&
+            static_cast<unsigned char>(line[2]) == 0xBF) {
+            line.erase(0, 3);
         }
         sourceLines.push_back(line);
     }
     inFile.close();
 
-    
+    if (sourceLines.empty()) {
+        cerr << "[ERROR] Input assembly file is empty: " << inputPath << "\n";
+        return 1;
+    }
+
     cout << "--- Loaded Assembly Source (" << sourceLines.size() << " lines) ---\n";
     for (size_t i = 0; i < sourceLines.size(); ++i) {
         cout << setw(3) << (i + 1) << " | " << sourceLines[i] << "\n";
