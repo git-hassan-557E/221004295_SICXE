@@ -16,6 +16,8 @@ struct ParsedLine {
     int lineNumber = 0;
     string rawLine;
     bool isCommentOrBlank = false;
+    int address = -1;
+    int byteSize = 0;
     string label;
     bool isExtended = false; 
     string opcode;           

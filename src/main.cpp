@@ -173,6 +173,65 @@ ParsedLine parseSourceLine(const string& rawLine, int lineNumber) {
     return pl;
 }
 
+bool parseHexValue(const string& s, int& outVal) {
+    if (s.empty()) return false;
+    int val = 0;
+    for (char c : s) {
+        val *= 16;
+        if (c >= '0' && c <= '9') val += (c - '0');
+        else if (c >= 'A' && c <= 'F') val += (c - 'A' + 10);
+        else if (c >= 'a' && c <= 'f') val += (c - 'a' + 10);
+        else return false;
+        if (val > 0xFFFFF) return false;
+    }
+    outVal = val;
+    return true;
+}
+
+bool parsePositiveDec(const string& s, int& outVal) {
+    if (s.empty()) return false;
+    int val = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+        val = val * 10 + (c - '0');
+        if (val > 0xFFFFF) return false;
+    }
+    if (val <= 0) return false;
+    outVal = val;
+    return true;
+}
+
+
+int calcByteConstSize(const string& operand, string& err) {
+    if (operand.size() < 4 || operand[1] != '\'' || operand.back() != '\'') {
+        err = "Malformed BYTE constant '" + operand + "'";
+        return 0;
+    }
+    char type = static_cast<char>(toupper(static_cast<unsigned char>(operand[0])));
+    string inner = operand.substr(2, operand.size() - 3);
+    if (inner.empty()) {
+        err = "Empty BYTE constant '" + operand + "'";
+        return 0;
+    }
+    if (type == 'C') {
+        return static_cast<int>(inner.size());
+    } else if (type == 'X') {
+        if (inner.size() % 2 != 0) {
+            err = "Odd number of hex digits in '" + operand + "'";
+            return 0;
+        }
+        for (char c : inner) {
+            if (!isxdigit(static_cast<unsigned char>(c))) {
+                err = "Invalid hex digit in '" + operand + "'";
+                return 0;
+            }
+        }
+        return static_cast<int>(inner.size() / 2);
+    }
+    err = "Unknown BYTE constant prefix in '" + operand + "'";
+    return 0;
+}
+
 int main(int argc, char* argv[]) {
     
     cout << "SIC/XE Two-Pass Assembler\n";
@@ -187,12 +246,11 @@ int main(int argc, char* argv[]) {
             customOutputProvided = true;
         }
     } else {
-        cout << "Usage: m.exe <input.asm> [output.obj]\n";
         cout << "Enter path to input .asm file: ";
         getline(cin, inputPath);
         inputPath = cleanPath(inputPath);
         if (inputPath.empty()) {
-            cerr << "[ERROR] No input file provided.\n";
+            cerr << "No input file provided.\n";
             return 1;
         }
     }
@@ -214,7 +272,7 @@ int main(int argc, char* argv[]) {
     cout << "Target Object: " << outputPath << "\n\n";
 
     if (!inFile.is_open()) {
-        cerr << "[ERROR] Could not open input file: " << inputPath << "\n";
+        cerr << "Could not open input file " << inputPath << "\n";
         return 1;
     }
 
@@ -235,50 +293,168 @@ int main(int argc, char* argv[]) {
     inFile.close();
 
     if (sourceLines.empty()) {
-        cerr << "[ERROR] Input assembly file is empty: " << inputPath << "\n";
+        cerr << "Input assembly file is empty " << inputPath << "\n";
         return 1;
     }
 
     
     vector<ParsedLine> parsedProgram;
-    bool parseErrorFound = false;
+    bool pass1ErrorFound = false;
 
     for (size_t i = 0; i < sourceLines.size(); ++i) {
         ParsedLine pl = parseSourceLine(sourceLines[i], static_cast<int>(i + 1));
         if (!pl.errorMsg.empty()) {
-            parseErrorFound = true;
+            pass1ErrorFound = true;
         }
         parsedProgram.push_back(pl);
     }
 
     
-    cout << "--- Parsed Source Lines (" << parsedProgram.size() << " lines) ---\n";
-    cout << left << setw(5) << "Line"
+    string progName = "";
+    int startAddr = 0;
+    int locctr = 0;
+    bool seenFirstStmt = false;
+    bool seenEnd = false;
+    unordered_map<string, int> SYMTAB;
+    vector<string> symOrder;
+
+    for (ParsedLine& pl : parsedProgram) {
+        if (pl.isCommentOrBlank) continue;
+
+        if (!seenFirstStmt && pl.opcode == "START") {
+            seenFirstStmt = true;
+            progName = pl.label;
+            if (!pl.operand.empty()) {
+                if (!parseHexValue(pl.operand, startAddr)) {
+                    pl.errorMsg = "Invalid hexadecimal START address '" + pl.operand + "'";
+                    pass1ErrorFound = true;
+                }
+            }
+            locctr = startAddr;
+            pl.address = locctr;
+            continue;
+        }
+        seenFirstStmt = true;
+        pl.address = locctr;
+
+        
+        if (!pl.label.empty()) {
+            if (SYMTAB.find(pl.label) != SYMTAB.end()) {
+                pl.errorMsg = "Duplicate symbol '" + pl.label + "'";
+                pass1ErrorFound = true;
+            } else {
+                SYMTAB[pl.label] = locctr;
+                symOrder.push_back(pl.label);
+            }
+        }
+
+        if (!pl.errorMsg.empty()) continue;
+
+        //calc size
+        auto opIt = OPTAB.find(pl.opcode);
+        if (opIt != OPTAB.end()) {
+            if (opIt->second.format == 1) pl.byteSize = 1;
+            else if (opIt->second.format == 2) pl.byteSize = 2;
+            else pl.byteSize = pl.isExtended ? 4 : 3;
+        } else if (pl.opcode == "WORD") {
+            if (pl.operand.empty()) {
+                pl.errorMsg = "Missing operand for WORD";
+            } else {
+                pl.byteSize = 3;
+            }
+        } else if (pl.opcode == "RESW") {
+            int count = 0;
+            if (!parsePositiveDec(pl.operand, count)) {
+                pl.errorMsg = "Invalid RESW count '" + pl.operand + "'";
+            } else {
+                pl.byteSize = 3 * count;
+            }
+        } else if (pl.opcode == "RESB") {
+            int count = 0;
+            if (!parsePositiveDec(pl.operand, count)) {
+                pl.errorMsg = "Invalid RESB count '" + pl.operand + "'";
+            } else {
+                pl.byteSize = count;
+            }
+        } else if (pl.opcode == "BYTE") {
+            pl.byteSize = calcByteConstSize(pl.operand, pl.errorMsg);
+        } else if (pl.opcode == "BASE" || pl.opcode == "NOBASE" || pl.opcode == "LTORG") {
+            pl.byteSize = 0;
+        } else if (pl.opcode == "END") {
+            pl.byteSize = 0;
+            seenEnd = true;
+        } else if (pl.opcode == "START") {
+            pl.errorMsg = "Duplicate or misplaced START directive";
+        } else {
+            pl.errorMsg = "Invalid operation/mnemonic '" + pl.opcode + "'";
+        }
+
+        if (!pl.errorMsg.empty()) {
+            pass1ErrorFound = true;
+            continue;
+        }
+
+        locctr += pl.byteSize;
+        if (locctr > 0xFFFFF) {
+            pl.errorMsg = "Address overflow beyond FFFFF";
+            pass1ErrorFound = true;
+        }
+    }
+
+    int programLength = locctr - startAddr;
+
+    cout << "--- Pass 1: LOCCTR & Parsed Source (" << parsedProgram.size() << " lines) ---\n";
+    cout << left << setw(5)  << "Line"
+         << setw(8)  << "LOCCTR"
          << setw(10) << "Label"
          << setw(4)  << "Ext"
          << setw(10) << "Opcode"
          << setw(18) << "Operand"
          << "Status\n";
-    cout << "------------------------------------------------------------\n";
+    cout << "--------------------------------------------------------------------\n";
 
     for (const ParsedLine& pl : parsedProgram) {
         if (pl.isCommentOrBlank) {
             cout << left << setw(5) << pl.lineNumber
-                 << setw(42) << "[Comment / Blank Line]"
+                 << setw(50) << "[Comment / Blank Line]"
                  << "SKIP\n";
             continue;
         }
-        cout << left << setw(5)  << pl.lineNumber
-             << setw(10) << (pl.label.empty() ? "-" : pl.label)
+        cout << left << setw(5) << pl.lineNumber;
+        if (pl.address >= 0) {
+            cout << right << uppercase << hex << setw(6) << setfill('0') << pl.address
+                 << dec << setfill(' ') << "  ";
+        } else {
+            cout << left << setw(8) << "-";
+        }
+        cout << left << setw(10) << (pl.label.empty() ? "-" : pl.label)
              << setw(4)  << (pl.isExtended ? "+" : "-")
              << setw(10) << pl.opcode
              << setw(18) << (pl.operand.empty() ? "-" : pl.operand)
              << (pl.errorMsg.empty() ? "OK" : ("ERROR: " + pl.errorMsg)) << "\n";
     }
-    cout << "------------------------------------------------------------\n";
+    cout << "--------------------------------------------------------------------\n\n";
 
-    if (parseErrorFound) {
-        cerr << "[ERROR] Parsing failed due to syntax errors above.\n";
+    cout << "--- Pass 1: Symbol Table (SYMTAB) ---\n";
+    cout << left << setw(12) << "Symbol" << "Address\n";
+    cout << "------------------------\n";
+    for (const string& sym : symOrder) {
+        cout << left << setw(12) << sym
+             << right << uppercase << hex << setw(6) << setfill('0') << SYMTAB[sym]
+             << dec << setfill(' ') << "\n";
+    }
+    cout << "------------------------\n";
+    cout << "Program Name  : " << (progName.empty() ? "(none)" : progName) << "\n";
+    cout << "Start Address : " << right << uppercase << hex << setw(6) << setfill('0') << startAddr << "\n";
+    cout << "Program Length: " << right << uppercase << hex << setw(6) << setfill('0') << programLength
+         << dec << setfill(' ') << "\n\n";
+
+    if (!seenEnd) {
+        cerr << "Missing END directive.\n";
+        pass1ErrorFound = true;
+    }
+    if (pass1ErrorFound) {
+        cerr << "Pass 1 failed due to errors above.\n";
         return 1;
     }
 
