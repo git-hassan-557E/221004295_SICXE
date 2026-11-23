@@ -71,7 +71,7 @@ vector<string> tokenizeLine(const string& line, bool& unclosedQuote) {
         }
 
         if (!inQuotes) {
-            // Stop at comment '.' if at start of line or preceded by whitespace
+            
             if (c == '.' && (i == 0 || line[i - 1] == ' ' || line[i - 1] == '\t')) {
                 break;
             }
@@ -84,7 +84,7 @@ vector<string> tokenizeLine(const string& line, bool& unclosedQuote) {
                 current += c;
             }
         } else {
-            current += c; // Inside quotes
+            current += c; //inside quotes
         }
     }
 
@@ -395,13 +395,18 @@ int main(int argc, char* argv[]) {
 
             
             if (!pl.operand.empty() && pl.operand[0] == '=') {
-                string litHex;
-                int litSize = 0;
-                if (!parseByteConstant(pl.operand.substr(1), litHex, litSize, pl.errorMsg)) {
+                if (opIt->second.form != OperandForm::M) {
+                    pl.errorMsg = "Literal operand not allowed for '" + pl.opcode + "'";
                     pass1ErrorFound = true;
-                } else if (LITTAB.find(pl.operand) == LITTAB.end()) {
-                    LITTAB[pl.operand] = {pl.operand, litHex, litSize, -1};
-                    litOrder.push_back(pl.operand);
+                } else {
+                    string litHex;
+                    int litSize = 0;
+                    if (!parseByteConstant(pl.operand.substr(1), litHex, litSize, pl.errorMsg)) {
+                        pass1ErrorFound = true;
+                    } else if (LITTAB.find(litHex) == LITTAB.end()) {
+                        LITTAB[litHex] = {pl.operand, litHex, litSize, -1};
+                        litOrder.push_back(litHex);
+                    }
                 }
             }
         } else if (pl.opcode == "WORD") {

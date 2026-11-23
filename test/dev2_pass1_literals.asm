@@ -3,8 +3,9 @@ LITTEST START   0
 FIRST   LDA     =C'EOF'
         LDX     =X'05'
         STA     BUFFER
-. Duplicate literal =C'EOF' must reuse the existing LITTAB entry
+. Duplicate literal =C'EOF' and case-variant =x'05' must reuse existing LITTAB entries
         LDA     =C'EOF'
+        LDX     =x'05'
         LTORG
 BUFFER  RESW    1
 . New literals after LTORG must be allocated at END
