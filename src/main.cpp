@@ -157,7 +157,7 @@ ParsedLine parseSourceLine(const string& rawLine, int lineNumber) {
         pl.opcode = toUpperStr(rawOp);
     }
 
-    // merge operand tokens connected by comma or exp ops
+    // merge operand tokens connected by comma or exp ops 
     if (opIndex + 1 < tokens.size()) {
         pl.operand = tokens[opIndex + 1];
         for (size_t i = opIndex + 2; i < tokens.size(); ++i) {
@@ -202,34 +202,52 @@ bool parsePositiveDec(const string& s, int& outVal) {
 }
 
 
-int calcByteConstSize(const string& operand, string& err) {
-    if (operand.size() < 4 || operand[1] != '\'' || operand.back() != '\'') {
-        err = "Malformed BYTE constant '" + operand + "'";
-        return 0;
+bool parseByteConstant(const string& spec, string& outHex, int& outSize, string& err) {
+    if (spec.size() < 4 || spec[1] != '\'' || spec.back() != '\'') {
+        err = "Malformed constant '" + spec + "'";
+        return false;
     }
-    char type = static_cast<char>(toupper(static_cast<unsigned char>(operand[0])));
-    string inner = operand.substr(2, operand.size() - 3);
+    char type = static_cast<char>(toupper(static_cast<unsigned char>(spec[0])));
+    string inner = spec.substr(2, spec.size() - 3);
     if (inner.empty()) {
-        err = "Empty BYTE constant '" + operand + "'";
-        return 0;
+        err = "Empty constant '" + spec + "'";
+        return false;
     }
+    outHex.clear();
     if (type == 'C') {
-        return static_cast<int>(inner.size());
+        const char* hexDigits = "0123456789ABCDEF";
+        for (unsigned char ch : inner) {
+            outHex += hexDigits[(ch >> 4) & 0xF];
+            outHex += hexDigits[ch & 0xF];
+        }
+        outSize = static_cast<int>(inner.size());
+        return true;
     } else if (type == 'X') {
         if (inner.size() % 2 != 0) {
-            err = "Odd number of hex digits in '" + operand + "'";
-            return 0;
+            err = "Odd number of hex digits in '" + spec + "'";
+            return false;
         }
         for (char c : inner) {
             if (!isxdigit(static_cast<unsigned char>(c))) {
-                err = "Invalid hex digit in '" + operand + "'";
-                return 0;
+                err = "Invalid hex digit in '" + spec + "'";
+                return false;
             }
+            outHex += static_cast<char>(toupper(static_cast<unsigned char>(c)));
         }
-        return static_cast<int>(inner.size() / 2);
+        outSize = static_cast<int>(inner.size() / 2);
+        return true;
     }
-    err = "Unknown BYTE constant prefix in '" + operand + "'";
-    return 0;
+    err = "Unknown constant prefix in '" + spec + "'";
+    return false;
+}
+
+int calcByteConstSize(const string& operand, string& err) {
+    string hexVal;
+    int byteSize = 0;
+    if (!parseByteConstant(operand, hexVal, byteSize, err)) {
+        return 0;
+    }
+    return byteSize;
 }
 
 int main(int argc, char* argv[]) {
@@ -317,6 +335,24 @@ int main(int argc, char* argv[]) {
     bool seenEnd = false;
     unordered_map<string, int> SYMTAB;
     vector<string> symOrder;
+    unordered_map<string, LiteralEntry> LITTAB;
+    vector<string> litOrder;
+
+    // Allocate pending literals at LTORG or END
+    auto allocateLiteralPool = [&](ParsedLine& poolLine) {
+        for (const string& litKey : litOrder) {
+            LiteralEntry& lit = LITTAB[litKey];
+            if (lit.address == -1) {
+                lit.address = locctr;
+                poolLine.allocatedLiterals.push_back(litKey);
+                locctr += lit.byteSize;
+                if (locctr > 0xFFFFF) {
+                    poolLine.errorMsg = "Address overflow beyond FFFFF in literal pool";
+                    pass1ErrorFound = true;
+                }
+            }
+        }
+    };
 
     for (ParsedLine& pl : parsedProgram) {
         if (pl.isCommentOrBlank) continue;
@@ -356,6 +392,18 @@ int main(int argc, char* argv[]) {
             if (opIt->second.format == 1) pl.byteSize = 1;
             else if (opIt->second.format == 2) pl.byteSize = 2;
             else pl.byteSize = pl.isExtended ? 4 : 3;
+
+            
+            if (!pl.operand.empty() && pl.operand[0] == '=') {
+                string litHex;
+                int litSize = 0;
+                if (!parseByteConstant(pl.operand.substr(1), litHex, litSize, pl.errorMsg)) {
+                    pass1ErrorFound = true;
+                } else if (LITTAB.find(pl.operand) == LITTAB.end()) {
+                    LITTAB[pl.operand] = {pl.operand, litHex, litSize, -1};
+                    litOrder.push_back(pl.operand);
+                }
+            }
         } else if (pl.opcode == "WORD") {
             if (pl.operand.empty()) {
                 pl.errorMsg = "Missing operand for WORD";
@@ -378,11 +426,15 @@ int main(int argc, char* argv[]) {
             }
         } else if (pl.opcode == "BYTE") {
             pl.byteSize = calcByteConstSize(pl.operand, pl.errorMsg);
-        } else if (pl.opcode == "BASE" || pl.opcode == "NOBASE" || pl.opcode == "LTORG") {
+        } else if (pl.opcode == "BASE" || pl.opcode == "NOBASE") {
             pl.byteSize = 0;
+        } else if (pl.opcode == "LTORG") {
+            pl.byteSize = 0;
+            allocateLiteralPool(pl);
         } else if (pl.opcode == "END") {
             pl.byteSize = 0;
             seenEnd = true;
+            allocateLiteralPool(pl);
         } else if (pl.opcode == "START") {
             pl.errorMsg = "Duplicate or misplaced START directive";
         } else {
@@ -432,6 +484,18 @@ int main(int argc, char* argv[]) {
              << setw(10) << pl.opcode
              << setw(18) << (pl.operand.empty() ? "-" : pl.operand)
              << (pl.errorMsg.empty() ? "OK" : ("ERROR: " + pl.errorMsg)) << "\n";
+
+        for (const string& litKey : pl.allocatedLiterals) {
+            const LiteralEntry& lit = LITTAB[litKey];
+            cout << left << setw(5) << "  *"
+                 << right << uppercase << hex << setw(6) << setfill('0') << lit.address
+                 << dec << setfill(' ') << "  "
+                 << left << setw(10) << "*"
+                 << setw(4)  << "-"
+                 << setw(10) << lit.name
+                 << setw(18) << ("(Hex: " + lit.hexValue + ")")
+                 << "POOL\n";
+        }
     }
     cout << "--------------------------------------------------------------------\n\n";
 
@@ -443,7 +507,26 @@ int main(int argc, char* argv[]) {
              << right << uppercase << hex << setw(6) << setfill('0') << SYMTAB[sym]
              << dec << setfill(' ') << "\n";
     }
-    cout << "------------------------\n";
+    cout << "------------------------\n\n";
+
+    if (!litOrder.empty()) {
+        cout << "--- Pass 1: Literal Table (LITTAB) ---\n";
+        cout << left << setw(14) << "Literal"
+             << setw(14) << "Hex Value"
+             << setw(6)  << "Size"
+             << "Address\n";
+        cout << "------------------------------------------\n";
+        for (const string& litKey : litOrder) {
+            const LiteralEntry& lit = LITTAB[litKey];
+            cout << left << setw(14) << lit.name
+                 << setw(14) << lit.hexValue
+                 << setw(6)  << lit.byteSize
+                 << right << uppercase << hex << setw(6) << setfill('0') << lit.address
+                 << dec << setfill(' ') << "\n";
+        }
+        cout << "------------------------------------------\n\n";
+    }
+
     cout << "Program Name  : " << (progName.empty() ? "(none)" : progName) << "\n";
     cout << "Start Address : " << right << uppercase << hex << setw(6) << setfill('0') << startAddr << "\n";
     cout << "Program Length: " << right << uppercase << hex << setw(6) << setfill('0') << programLength

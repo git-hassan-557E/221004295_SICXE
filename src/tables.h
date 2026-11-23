@@ -2,6 +2,7 @@
 #define TABLES_H
 
 #include <string>
+#include <vector>
 #include <unordered_map>
 #include <unordered_set>
 using namespace std;
@@ -11,6 +12,12 @@ const unordered_set<string> DIRECTIVES = {
     "START", "END", "BYTE", "WORD", "RESB", "RESW", "BASE", "NOBASE", "LTORG"
 };
 
+struct LiteralEntry {
+    string name;
+    string hexValue;
+    int byteSize = 0;
+    int address = -1;
+};
 
 struct ParsedLine {
     int lineNumber = 0;
@@ -23,6 +30,7 @@ struct ParsedLine {
     string opcode;           
     string operand;          
     string errorMsg;        
+    vector<string> allocatedLiterals;
 };
 
 enum class OperandForm {
