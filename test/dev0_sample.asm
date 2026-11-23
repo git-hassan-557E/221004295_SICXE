@@ -1,9 +1,11 @@
-DEMO    START   0
-ENTRY   NORM
-        COMPR   A,B
-        LDA     #5
-        STA     VALUE
-        +JSUB   TARGET
-VALUE   RESW    1
-TARGET  RSUB
-        END     ENTRY
+SUMCHK  START   0
+MAIN    FIX
+        CLEAR   X
+        LDA     #12
+        ADD     NUM1
+        STA     RESULT
+        +JSUB   FINISH
+NUM1    WORD    25
+RESULT  RESW    1
+FINISH  RSUB
+        END     MAIN
