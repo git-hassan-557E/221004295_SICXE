@@ -30,6 +30,7 @@ struct ParsedLine {
     string opcode;           
     string operand;          
     string errorMsg;        
+    string objectCode;
     vector<string> allocatedLiterals;
 };
 
