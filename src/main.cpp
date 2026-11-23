@@ -173,6 +173,19 @@ ParsedLine parseSourceLine(const string& rawLine, int lineNumber) {
     return pl;
 }
 
+bool isValidSymbolName(const string& sym) {
+    if (sym.empty() || !isalpha(static_cast<unsigned char>(sym[0]))) return false;
+    for (char c : sym) {
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '_') return false;
+    }
+    string upperSym = toUpperStr(sym);
+    if (REGTAB.find(upperSym) != REGTAB.end() || OPTAB.find(upperSym) != OPTAB.end() ||
+        DIRECTIVES.find(upperSym) != DIRECTIVES.end()) {
+        return false;
+    }
+    return true;
+}
+
 bool parseHexValue(const string& s, int& outVal) {
     if (s.empty()) return false;
     int val = 0;
@@ -357,6 +370,12 @@ int main(int argc, char* argv[]) {
     for (ParsedLine& pl : parsedProgram) {
         if (pl.isCommentOrBlank) continue;
 
+        if (seenEnd) {
+            pl.errorMsg = "Statement found after END directive";
+            pass1ErrorFound = true;
+            continue;
+        }
+
         if (!seenFirstStmt && pl.opcode == "START") {
             seenFirstStmt = true;
             progName = pl.label;
@@ -375,7 +394,10 @@ int main(int argc, char* argv[]) {
 
         
         if (!pl.label.empty()) {
-            if (SYMTAB.find(pl.label) != SYMTAB.end()) {
+            if (!isValidSymbolName(pl.label)) {
+                pl.errorMsg = "Invalid symbol name '" + pl.label + "'";
+                pass1ErrorFound = true;
+            } else if (SYMTAB.find(pl.label) != SYMTAB.end()) {
                 pl.errorMsg = "Duplicate symbol '" + pl.label + "'";
                 pass1ErrorFound = true;
             } else {
@@ -431,11 +453,23 @@ int main(int argc, char* argv[]) {
             }
         } else if (pl.opcode == "BYTE") {
             pl.byteSize = calcByteConstSize(pl.operand, pl.errorMsg);
-        } else if (pl.opcode == "BASE" || pl.opcode == "NOBASE") {
+        } else if (pl.opcode == "BASE") {
+            if (pl.operand.empty()) {
+                pl.errorMsg = "Missing operand for BASE";
+            }
+            pl.byteSize = 0;
+        } else if (pl.opcode == "NOBASE") {
+            if (!pl.operand.empty()) {
+                pl.errorMsg = "NOBASE does not take an operand";
+            }
             pl.byteSize = 0;
         } else if (pl.opcode == "LTORG") {
+            if (!pl.operand.empty()) {
+                pl.errorMsg = "LTORG does not take an operand";
+            } else {
+                allocateLiteralPool(pl);
+            }
             pl.byteSize = 0;
-            allocateLiteralPool(pl);
         } else if (pl.opcode == "END") {
             pl.byteSize = 0;
             seenEnd = true;
