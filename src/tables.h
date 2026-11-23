@@ -34,6 +34,17 @@ struct ParsedLine {
     vector<string> allocatedLiterals;
 };
 
+struct AssemblerState {
+    string progName;
+    int startAddr = 0;
+    int programLength = 0;
+    vector<ParsedLine> parsedProgram;
+    unordered_map<string, int> SYMTAB;
+    vector<string> symOrder;
+    unordered_map<string, LiteralEntry> LITTAB;
+    vector<string> litOrder;
+};
+
 enum class OperandForm {
     NONE, 
     R,    
