@@ -31,6 +31,7 @@ struct ParsedLine {
     string operand;          
     string errorMsg;        
     string objectCode;
+    int modHalfBytes = 0;
     vector<string> allocatedLiterals;
 };
 
