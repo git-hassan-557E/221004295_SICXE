@@ -118,7 +118,7 @@ bool parseExprAtom(const string& expr, size_t& pos, const unordered_map<string, 
     return false;
 }
 
-
+// Single-pass expression evaluator (+, -, *, / with * and / precedence)
 bool evaluateExpression(const string& expr, const unordered_map<string, int>& SYMTAB,
                         long long& outVal, bool& outIsRelative, string& err) {
     if (expr.empty()) {
@@ -187,19 +187,157 @@ bool evaluateExpression(const string& expr, const unordered_map<string, int>& SY
     return true;
 }
 
+bool encodeFormat3And4(const ParsedLine& pl, const OpcodeInfo& info, const AssemblerState& state,
+                       bool baseActive, int baseVal, string& outObj, int& outModHalfBytes, string& err) {
+    if (info.form == OperandForm::NONE) {
+        if (!pl.operand.empty()) {
+            err = "Instruction '" + pl.opcode + "' takes no operand";
+            return false;
+        }
+        outModHalfBytes = 0;
+        if (pl.isExtended) {
+            outObj = toHex(info.opcode | 0x03, 2) + "100000";
+        } else {
+            outObj = toHex(info.opcode | 0x03, 2) + "0000";
+        }
+        return true;
+    }
+
+    if (pl.operand.empty()) {
+        err = "Missing operand for '" + pl.opcode + "'";
+        return false;
+    }
+
+    int n = 1, i = 1, x = 0;
+    string expr = pl.operand;
+    if (expr[0] == '#') {
+        n = 0;
+        i = 1;
+        expr = expr.substr(1);
+    } else if (expr[0] == '@') {
+        n = 1;
+        i = 0;
+        expr = expr.substr(1);
+    }
+    if (expr.empty()) {
+        err = "Missing target in operand '" + pl.operand + "'";
+        return false;
+    }
+
+    // Check for indexed ',X' outside single quotes
+    bool inQuotes = false;
+    size_t commaPos = string::npos;
+    for (size_t k = 0; k < expr.size(); ++k) {
+        if (expr[k] == '\'') inQuotes = !inQuotes;
+        else if (expr[k] == ',' && !inQuotes) {
+            commaPos = k;
+            break;
+        }
+    }
+    if (commaPos != string::npos) {
+        string idxReg = toUpperStr(expr.substr(commaPos + 1));
+        if (idxReg != "X") {
+            err = "Invalid index register in '" + pl.operand + "' (expected ,X)";
+            return false;
+        }
+        if (n != 1 || i != 1) {
+            err = "Indexed ',X' cannot be combined with '#' or '@' in '" + pl.operand + "'";
+            return false;
+        }
+        x = 1;
+        expr = expr.substr(0, commaPos);
+        if (expr.empty()) {
+            err = "Missing target before ',X'";
+            return false;
+        }
+    }
+
+    long long targetVal = 0;
+    bool isRelative = false;
+
+    if (expr[0] == '=') {
+        if (n != 1 || i != 1) {
+            err = "Literal operand cannot use '#' or '@' in '" + pl.operand + "'";
+            return false;
+        }
+        string litHex;
+        int litSize = 0;
+        if (!parseByteConstant(expr.substr(1), litHex, litSize, err)) return false;
+        auto litIt = state.LITTAB.find(litHex);
+        if (litIt == state.LITTAB.end() || litIt->second.address < 0) {
+            err = "Unallocated literal '" + expr + "'";
+            return false;
+        }
+        targetVal = litIt->second.address;
+        isRelative = true;
+    } else {
+        if (!evaluateExpression(expr, state.SYMTAB, targetVal, isRelative, err)) return false;
+    }
+
+    int opByte = (info.opcode & 0xFC) | (n << 1) | i;
+
+    if (pl.isExtended) {
+        if (targetVal < 0 || targetVal > 0xFFFFF) {
+            err = "Format 4 address out of 20-bit range";
+            return false;
+        }
+        int xbpe = (x << 3) | 1;
+        outObj = toHex(opByte, 2) + toHex(xbpe, 1) + toHex(static_cast<int>(targetVal), 5);
+        outModHalfBytes = isRelative ? 5 : 0;
+        return true;
+    }
+
+    int b = 0, p = 0, disp = 0;
+    if (!isRelative) {
+        if (targetVal < 0 || targetVal > 4095) {
+            err = "Absolute operand out of 12-bit Format 3 range (use '+' for Format 4)";
+            return false;
+        }
+        disp = static_cast<int>(targetVal);
+    } else {
+        long long pcDisp = targetVal - (pl.address + 3);
+        if (pcDisp >= -2048 && pcDisp <= 2047) {
+            p = 1;
+            disp = static_cast<int>(pcDisp & 0xFFF);
+        } else if (baseActive && (targetVal - baseVal) >= 0 && (targetVal - baseVal) <= 4095) {
+            b = 1;
+            disp = static_cast<int>((targetVal - baseVal) & 0xFFF);
+        } else {
+            err = "Target out of PC-relative and Base-relative range (use '+' for Format 4)";
+            return false;
+        }
+    }
+
+    int xbpe = (x << 3) | (b << 2) | (p << 1);
+    outObj = toHex(opByte, 2) + toHex(xbpe, 1) + toHex(disp, 3);
+    outModHalfBytes = 0;
+    return true;
+}
+
 bool runPass2(AssemblerState& state) {
     bool pass2ErrorFound = false;
+    bool baseActive = false;
+    int baseVal = 0;
+    int firstExecAddr = -1;
+
     for (ParsedLine& pl : state.parsedProgram) {
         if (pl.isCommentOrBlank) continue;
 
         auto opIt = OPTAB.find(pl.opcode);
         if (opIt != OPTAB.end()) {
+            if (firstExecAddr == -1) firstExecAddr = pl.address;
+
             if (opIt->second.format == 1) {
                 if (!encodeFormat1(pl, opIt->second, pl.objectCode, pl.errorMsg)) {
                     pass2ErrorFound = true;
                 }
             } else if (opIt->second.format == 2) {
                 if (!encodeFormat2(pl, opIt->second, pl.objectCode, pl.errorMsg)) {
+                    pass2ErrorFound = true;
+                }
+            } else {
+                if (!encodeFormat3And4(pl, opIt->second, state, baseActive, baseVal,
+                                       pl.objectCode, pl.modHalfBytes, pl.errorMsg)) {
                     pass2ErrorFound = true;
                 }
             }
@@ -220,41 +358,73 @@ bool runPass2(AssemblerState& state) {
                 pl.objectCode = toHex(static_cast<int>(val & 0xFFFFFF), 6);
                 pl.modHalfBytes = isRel ? 6 : 0;
             }
+        } else if (pl.opcode == "BASE") {
+            long long val = 0;
+            bool isRel = false;
+            if (!evaluateExpression(pl.operand, state.SYMTAB, val, isRel, pl.errorMsg)) {
+                pass2ErrorFound = true;
+            } else if (val < 0 || val > 0xFFFFF) {
+                pl.errorMsg = "BASE address out of range (00000..FFFFF)";
+                pass2ErrorFound = true;
+            } else {
+                baseActive = true;
+                baseVal = static_cast<int>(val);
+            }
+        } else if (pl.opcode == "NOBASE") {
+            baseActive = false;
+        } else if (pl.opcode == "END") {
+            if (!pl.operand.empty()) {
+                long long val = 0;
+                bool isRel = false;
+                if (!evaluateExpression(pl.operand, state.SYMTAB, val, isRel, pl.errorMsg)) {
+                    pass2ErrorFound = true;
+                } else if (val < 0 || val > 0xFFFFF) {
+                    pl.errorMsg = "END entry address out of range";
+                    pass2ErrorFound = true;
+                } else {
+                    state.entryAddr = static_cast<int>(val);
+                }
+            } else {
+                state.entryAddr = (firstExecAddr >= 0) ? firstExecAddr : state.startAddr;
+            }
         }
     }
 
-    cout << "--- Pass 2: Format 1/2, Data & Literal Encoding ---\n";
+    cout << "--- Pass 2: Object Code Listing ---\n";
     cout << left << setw(5)  << "Line"
          << setw(8)  << "LOCCTR"
-         << setw(10) << "Opcode"
+         << setw(11) << "Opcode"
          << setw(16) << "Operand"
          << setw(14) << "ObjCode"
          << setw(7)  << "Mod"
          << "Status\n";
-    cout << "----------------------------------------------------------------------\n";
+    cout << "-----------------------------------------------------------------------\n";
     for (const ParsedLine& pl : state.parsedProgram) {
         if (pl.isCommentOrBlank) continue;
         auto opIt = OPTAB.find(pl.opcode);
-        bool isFmt12 = (opIt != OPTAB.end() && (opIt->second.format == 1 || opIt->second.format == 2));
+        bool isInst = (opIt != OPTAB.end());
         bool isData = (pl.opcode == "BYTE" || pl.opcode == "WORD");
+        bool hasDirError = (!pl.errorMsg.empty() && (pl.opcode == "BASE" || pl.opcode == "END"));
 
-        if (isFmt12 || isData) {
+        if (isInst || isData || hasDirError) {
+            string opStr = (pl.isExtended ? "+" : "") + pl.opcode;
             string modStr = (pl.modHalfBytes > 0) ? ("M(0" + to_string(pl.modHalfBytes) + ")") : "-";
             cout << left << setw(5) << pl.lineNumber
                  << right << uppercase << hex << setw(6) << setfill('0') << pl.address
                  << dec << setfill(' ') << "  "
-                 << left << setw(10) << pl.opcode
+                 << left << setw(11) << opStr
                  << setw(16) << (pl.operand.empty() ? "-" : pl.operand)
                  << setw(14) << (pl.objectCode.empty() ? "-" : pl.objectCode)
                  << setw(7)  << modStr
                  << (pl.errorMsg.empty() ? "OK" : ("ERROR: " + pl.errorMsg)) << "\n";
-        } else if (pl.opcode == "LTORG" || pl.opcode == "END") {
+        }
+        if (pl.opcode == "LTORG" || pl.opcode == "END") {
             for (const string& litKey : pl.allocatedLiterals) {
                 const LiteralEntry& lit = state.LITTAB[litKey];
                 cout << left << setw(5) << "  *"
                      << right << uppercase << hex << setw(6) << setfill('0') << lit.address
                      << dec << setfill(' ') << "  "
-                     << left << setw(10) << lit.name
+                     << left << setw(11) << lit.name
                      << setw(16) << "-"
                      << setw(14) << lit.hexValue
                      << setw(7)  << "-"
@@ -262,7 +432,12 @@ bool runPass2(AssemblerState& state) {
             }
         }
     }
-    cout << "----------------------------------------------------------------------\n\n";
+    cout << "-----------------------------------------------------------------------\n";
+    if (state.entryAddr >= 0) {
+        cout << "Entry Address : " << right << uppercase << hex << setw(6) << setfill('0')
+             << state.entryAddr << dec << setfill(' ') << "\n";
+    }
+    cout << "\n";
 
     if (pass2ErrorFound) {
         cerr << "Pass 2 failed due to errors above.\n";

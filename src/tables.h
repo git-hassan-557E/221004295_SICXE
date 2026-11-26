@@ -39,6 +39,7 @@ struct AssemblerState {
     string progName;
     int startAddr = 0;
     int programLength = 0;
+    int entryAddr = -1;
     vector<ParsedLine> parsedProgram;
     unordered_map<string, int> SYMTAB;
     vector<string> symOrder;
