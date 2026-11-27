@@ -4,6 +4,7 @@
 #include <iostream>
 #include <iomanip>
 #include <cctype>
+#include <cstdlib>
 #include "tables.h"
 #include "parser.h"
 using namespace std;
@@ -165,6 +166,10 @@ bool evaluateExpression(const string& expr, const unordered_map<string, int>& SY
                 }
                 termVal /= rhsVal;
             } else {
+                if (rhsVal != 0 && llabs(termVal) > 900000000000000000LL / llabs(rhsVal)) {
+                    err = "Integer overflow in expression '" + expr + "'";
+                    return false;
+                }
                 termVal *= rhsVal;
             }
         } else {
@@ -188,7 +193,8 @@ bool evaluateExpression(const string& expr, const unordered_map<string, int>& SY
 }
 
 bool encodeFormat3And4(const ParsedLine& pl, const OpcodeInfo& info, const AssemblerState& state,
-                       bool baseActive, int baseVal, string& outObj, int& outModHalfBytes, string& err) {
+                       bool baseActive, int baseVal, bool baseIsRelative,
+                       string& outObj, int& outModHalfBytes, string& err) {
     if (info.form == OperandForm::NONE) {
         if (!pl.operand.empty()) {
             err = "Instruction '" + pl.opcode + "' takes no operand";
@@ -289,17 +295,21 @@ bool encodeFormat3And4(const ParsedLine& pl, const OpcodeInfo& info, const Assem
 
     int b = 0, p = 0, disp = 0;
     if (!isRelative) {
-        if (targetVal < 0 || targetVal > 4095) {
+        if (targetVal >= 0 && targetVal <= 4095) {
+            disp = static_cast<int>(targetVal);
+        } else if (baseActive && !baseIsRelative && (targetVal - baseVal) >= 0 && (targetVal - baseVal) <= 4095) {
+            b = 1;
+            disp = static_cast<int>((targetVal - baseVal) & 0xFFF);
+        } else {
             err = "Absolute operand out of 12-bit Format 3 range (use '+' for Format 4)";
             return false;
         }
-        disp = static_cast<int>(targetVal);
     } else {
         long long pcDisp = targetVal - (pl.address + 3);
         if (pcDisp >= -2048 && pcDisp <= 2047) {
             p = 1;
             disp = static_cast<int>(pcDisp & 0xFFF);
-        } else if (baseActive && (targetVal - baseVal) >= 0 && (targetVal - baseVal) <= 4095) {
+        } else if (baseActive && baseIsRelative && (targetVal - baseVal) >= 0 && (targetVal - baseVal) <= 4095) {
             b = 1;
             disp = static_cast<int>((targetVal - baseVal) & 0xFFF);
         } else {
@@ -318,6 +328,7 @@ bool runPass2(AssemblerState& state) {
     bool pass2ErrorFound = false;
     bool baseActive = false;
     int baseVal = 0;
+    bool baseIsRelative = false;
     int firstExecAddr = -1;
 
     for (ParsedLine& pl : state.parsedProgram) {
@@ -336,7 +347,7 @@ bool runPass2(AssemblerState& state) {
                     pass2ErrorFound = true;
                 }
             } else {
-                if (!encodeFormat3And4(pl, opIt->second, state, baseActive, baseVal,
+                if (!encodeFormat3And4(pl, opIt->second, state, baseActive, baseVal, baseIsRelative,
                                        pl.objectCode, pl.modHalfBytes, pl.errorMsg)) {
                     pass2ErrorFound = true;
                 }
@@ -369,20 +380,27 @@ bool runPass2(AssemblerState& state) {
             } else {
                 baseActive = true;
                 baseVal = static_cast<int>(val);
+                baseIsRelative = isRel;
             }
         } else if (pl.opcode == "NOBASE") {
             baseActive = false;
+            baseIsRelative = false;
         } else if (pl.opcode == "END") {
             if (!pl.operand.empty()) {
-                long long val = 0;
-                bool isRel = false;
-                if (!evaluateExpression(pl.operand, state.SYMTAB, val, isRel, pl.errorMsg)) {
-                    pass2ErrorFound = true;
-                } else if (val < 0 || val > 0xFFFFF) {
-                    pl.errorMsg = "END entry address out of range";
-                    pass2ErrorFound = true;
+                if (pl.operand == state.progName && !state.progName.empty() &&
+                    state.SYMTAB.find(pl.operand) == state.SYMTAB.end()) {
+                    state.entryAddr = state.startAddr;
                 } else {
-                    state.entryAddr = static_cast<int>(val);
+                    long long val = 0;
+                    bool isRel = false;
+                    if (!evaluateExpression(pl.operand, state.SYMTAB, val, isRel, pl.errorMsg)) {
+                        pass2ErrorFound = true;
+                    } else if (val < 0 || val > 0xFFFFF) {
+                        pl.errorMsg = "END entry address out of range";
+                        pass2ErrorFound = true;
+                    } else {
+                        state.entryAddr = static_cast<int>(val);
+                    }
                 }
             } else {
                 state.entryAddr = (firstExecAddr >= 0) ? firstExecAddr : state.startAddr;

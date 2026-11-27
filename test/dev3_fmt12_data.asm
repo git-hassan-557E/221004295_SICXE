@@ -1,5 +1,5 @@
 . Developmental Test 3: Format 1/2, BYTE/WORD Expressions, and Literals
-DATATST START   0
+DATTST  START   0
 STARTPT FIX
         NORM
         CLEAR   X

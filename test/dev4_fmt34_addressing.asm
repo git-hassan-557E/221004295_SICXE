@@ -1,5 +1,5 @@
 . Developmental Test 4: Format 3 & 4 Addressing (PC-relative, Base-relative, #, @, ,X, +)
-ADDRTST START   0
+ADRTST  START   0
 FIRST   LDA     #10
         +LDB    #FARVAL
         BASE    FARVAL

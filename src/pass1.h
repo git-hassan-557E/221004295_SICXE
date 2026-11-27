@@ -21,7 +21,7 @@ bool runPass1(AssemblerState& state, bool initialErrorFound) {
                 lit.address = locctr;
                 poolLine.allocatedLiterals.push_back(litKey);
                 locctr += lit.byteSize;
-                if (locctr > 0xFFFFF) {
+                if (locctr > 0x100000) {
                     poolLine.errorMsg = "Address overflow beyond FFFFF in literal pool";
                     pass1ErrorFound = true;
                 }
@@ -41,7 +41,10 @@ bool runPass1(AssemblerState& state, bool initialErrorFound) {
         if (!seenFirstStmt && pl.opcode == "START") {
             seenFirstStmt = true;
             state.progName = pl.label;
-            if (!pl.operand.empty()) {
+            if (!pl.label.empty() && (!isValidSymbolName(pl.label) || pl.label.size() > 6)) {
+                pl.errorMsg = "Invalid START program name '" + pl.label + "' (max 6 chars)";
+                pass1ErrorFound = true;
+            } else if (!pl.operand.empty()) {
                 if (!parseHexValue(pl.operand, state.startAddr)) {
                     pl.errorMsg = "Invalid hexadecimal START address '" + pl.operand + "'";
                     pass1ErrorFound = true;
@@ -81,12 +84,23 @@ bool runPass1(AssemblerState& state, bool initialErrorFound) {
                     pl.errorMsg = "Literal operand not allowed for '" + pl.opcode + "'";
                     pass1ErrorFound = true;
                 } else {
+                    string litToken = pl.operand;
+                    bool inQuotes = false;
+                    for (size_t k = 0; k < litToken.size(); ++k) {
+                        if (litToken[k] == '\'') inQuotes = !inQuotes;
+                        else if (litToken[k] == ',' && !inQuotes) {
+                            if (toUpperStr(litToken.substr(k + 1)) == "X") {
+                                litToken = litToken.substr(0, k);
+                            }
+                            break;
+                        }
+                    }
                     string litHex;
                     int litSize = 0;
-                    if (!parseByteConstant(pl.operand.substr(1), litHex, litSize, pl.errorMsg)) {
+                    if (!parseByteConstant(litToken.substr(1), litHex, litSize, pl.errorMsg)) {
                         pass1ErrorFound = true;
                     } else if (state.LITTAB.find(litHex) == state.LITTAB.end()) {
-                        state.LITTAB[litHex] = {pl.operand, litHex, litSize, -1};
+                        state.LITTAB[litHex] = {litToken, litHex, litSize, -1};
                         state.litOrder.push_back(litHex);
                     }
                 }
@@ -146,7 +160,7 @@ bool runPass1(AssemblerState& state, bool initialErrorFound) {
         }
 
         locctr += pl.byteSize;
-        if (locctr > 0xFFFFF) {
+        if (locctr > 0x100000) {
             pl.errorMsg = "Address overflow beyond FFFFF";
             pass1ErrorFound = true;
         }
