@@ -6,6 +6,7 @@
 #include "parser.h"
 #include "pass1.h"
 #include "pass2.h"
+#include "objwriter.h"
 using namespace std;
 
 int main(int argc, char* argv[]) {
@@ -84,6 +85,7 @@ int main(int argc, char* argv[]) {
 
     if (!runPass1(state, parseErrorFound)) return 1;
     if (!runPass2(state)) return 1;
+    if (!writeObjectProgram(state, outputPath)) return 1;
 
     return 0;
 }
