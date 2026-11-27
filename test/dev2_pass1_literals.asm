@@ -1,5 +1,5 @@
 . Developmental Test 2: Pass 1 LITTAB, Literal Deduplication, and LTORG / END Pools
-LITTEST START   0
+LITTST  START   0
 FIRST   LDA     =C'EOF'
         LDX     =X'05'
         STA     BUFFER
