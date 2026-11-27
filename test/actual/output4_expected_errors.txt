@@ -1,0 +1,18 @@
+Expected Output for test/actual/input4_invalid.asm
+Command: .\src\m.exe test/actual/input4_invalid.asm test/actual/output4.obj
+Expected Exit Code: 1
+Expected Object File: None (test/actual/output4.obj must NOT be created)
+
+Expected Pass 2 Diagnostics:
+- Line 5  (000000) LDA    UNDEF         : ERROR: Undefined symbol 'UNDEF'
+- Line 6  (000003) LDA    FARSYM        : ERROR: Target out of PC-relative and Base-relative range (use '+' for Format 4)
+- Line 7  (000006) LDA    #BUFFER,X     : ERROR: Indexed ',X' cannot be combined with '#' or '@' in '#BUFFER,X'
+- Line 8  (000009) SHIFTL A,17          : ERROR: Invalid shift count '17' (expected 1..16)
+- Line 9  (00000B) CLEAR  Z             : ERROR: Invalid register 'Z' for 'CLEAR'
+- Line 10 (00000D) WORD   BUFEND+BUFFER : ERROR: Invalid relative expression 'BUFEND+BUFFER'
+- Line 11 (000010) WORD   100-BUFFER    : ERROR: Invalid relative expression '100-BUFFER'
+- Line 12 (000013) WORD   3*BUFFER      : ERROR: Invalid expression: '*' or '/' cannot use relative symbol in '3*BUFFER'
+- Line 13 (000016) WORD   10/0          : ERROR: Division by zero in expression '10/0'
+
+Expected Summary Error (stderr):
+Pass 2 failed due to errors above.
